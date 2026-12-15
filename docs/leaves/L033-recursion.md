@@ -17,7 +17,10 @@ exists, and the error appends the cause: the ref, the rule it may select, and th
 would need — with where a variable gets its value when that is known (`x is one of ["p", "q"]`,
 `x comes from input.y`, `x is computed by lower`, `x is an argument of data.test.f`). Past two
 conditions, or when a condition cannot hold as stated (a collection that does not hold the value, a
-builtin whose result type rules it out), the cause only names the ref: `could refer to`. A constant
+builtin whose result type rules it out), the cause only names the ref: `could refer to`. A call or
+template segment of a data ref is quoted by the capture variable OPA rewrites it into, `__localN__`
+numbered after the program's declared locals, with `__localN__ is computed by concat` for a builtin.
+A constant
 segment folds to the value it holds, so `data.test[["p"][0]]` selects `data.test.p` outright and
 `data.test[["p"]]` selects nothing.
 
