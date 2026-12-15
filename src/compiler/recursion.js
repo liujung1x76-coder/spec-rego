@@ -13,8 +13,14 @@ import { checkCalls } from './modules/calls.js';
 import { checkRefs } from './modules/refs.js';
 import { dynamicCause, dynamicCauseOf } from './recursion/cause.js';
 import { buildGraph, hasCycle, reportOrder, ruleNodes, selfPath } from './recursion/graph.js';
+import { assignCaptures } from './recursion/terms.js';
 
 function recursionErrors(program) {
+  const ordered = program.modules
+    .map((mod, idx) => ({ mod, name: `module-${idx}.rego` }))
+    .sort((a, b) => compareStrings(a.name, b.name))
+    .map((entry) => entry.mod);
+  assignCaptures(ordered);
   const nodes = buildGraph(ruleNodes(program));
   if (!hasCycle(nodes)) return [];
   const errors = [];
