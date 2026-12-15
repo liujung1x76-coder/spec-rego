@@ -140,7 +140,22 @@ function recordDeps(node, mains, visitRef) {
       visitRef(ref, sel, index, bound, phase, mains.filter((m) => maySelect(path, m)));
     }
   };
-  rule.body.forEach((lit, index) => walkLiteralRefs(lit, at(index, 'body')));
+  // A head term the safety stage hoisted into the body (`__local_rN__ = <term>`, the local standing in
+  // the head) still counts as evaluated after the whole body, as OPA's graph has the head ref.
+  const headLocals = new Set();
+  for (const seg of rule.ref.path) if (seg.kind === 'Var') headLocals.add(seg.name);
+  if (rule.key?.kind === 'Var') headLocals.add(rule.key.name);
+  if (rule.value?.kind === 'Var') headLocals.add(rule.value.name);
+  const hoisted = (lit) => {
+    if (lit.kind !== 'Expr' || lit.term.kind !== 'Call') return false;
+    if (lit.term.target?.kind !== 'builtin' || !['eq', 'assign'].includes(lit.term.target.name)) return false;
+    return lit.term.args.some((arg) => arg.kind === 'Var'
+      && /^__local_r\d+__$/.test(arg.name) && headLocals.has(arg.name));
+  };
+  rule.body.forEach((lit, index) => {
+    if (hoisted(lit)) walkLiteralRefs(lit, at(rule.body.length, 'head'));
+    else walkLiteralRefs(lit, at(index, 'body'));
+  });
   // A head ref counts as evaluated after the whole body, so every binding in the body narrows it.
   const headAt = at(rule.body.length, 'head');
   for (const seg of rule.ref.path) walkTermRefs(seg, headAt);
