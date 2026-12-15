@@ -26,6 +26,12 @@ export function dynamicCauseOf(from, to) {
 
 function originNote(dyn, from, cond) {
   const seg = dyn.ref.path[cond.pos];
+  if (seg.kind === 'Template') return `${termText(seg)} is computed by internal.template_string`;
+  if (seg.kind === 'Call') {
+    return seg.target?.kind === 'builtin' && seg.infix == null
+      ? `${termText(seg)} is computed by ${seg.target.name}`
+      : '';
+  }
   if (seg.kind === 'Ref') {
     return seg.head.kind === 'Var' && seg.head.name === 'data' ? "rule values aren't known at compile time" : '';
   }
