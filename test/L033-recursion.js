@@ -93,6 +93,24 @@ test('where the variable gets its value is part of the cause', () => {
   ]);
 });
 
+test('a call segment is a capture variable, numbered after the declared locals', () => {
+  assert.deepEqual(errorsOf(['package test\np := data.test[concat("", ["p"])]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local0__] refers to data.test.p if __local0__ is "p" (__local0__ is computed by concat))',
+  ]);
+  assert.deepEqual(errorsOf(['package test\nf(a, b) := data.test[concat("", ["f"])] if { x := 1; some y in [1] }']), [
+    'rego_recursion_error: rule data.test.f may be recursive: data.test.f -> data.test.f (data.test[__local6__] refers to data.test.f if __local6__ is "f" (__local6__ is computed by concat))',
+  ]);
+  assert.deepEqual(errorsOf(['package test\np := data[concat("", ["test"])][concat("", ["p"])]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data[__local0__][__local1__] refers to data.test.p if __local0__ is "test" (__local0__ is computed by concat) and __local1__ is "p" (__local1__ is computed by concat))',
+  ]);
+  assert.deepEqual(errorsOf(['package test\np := data.test[g("p")]\ng(x) := x']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local1__] refers to data.test.p if __local1__ is "p")',
+  ]);
+  assert.deepEqual(errorsOf(['package test\np := data.test[1 + 2]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local0__] could refer to data.test.p)',
+  ]);
+});
+
 test('no cycle, no error', () => {
   assert.deepEqual(errorsOf(['package test\np := q\nq := 1']), []);
   assert.deepEqual(errorsOf(['package test\np := data.test[x] if { x = "q" }\nq := 1']), []);
