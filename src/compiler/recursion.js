@@ -67,36 +67,85 @@ defineStage('recursion', checkRecursion);
 const RECOVERABLE = /^(declared var .+ unused|assigned var .+ unused|unused argument .+)$/;
 const BEFORE_RECURSION = ['imports', 'modules', 'locals', 'declarations', 'annotations', 'conflicts', 'functions', 'safety'];
 
-// Where a recoverable error sits, for sorting it beside recursion errors: the rule that declares the
-// variable it names. Errors carry no location in this program, so the rule's line stands in.
-function recoverableSite(program, error) {
-  const name = error.message.match(/^(?:declared|assigned) var (\S+) unused$/)?.[1]
-    ?? error.message.match(/^unused argument (\S+?)(?:\.|$)/)?.[1];
-  let order = 0;
+// Where an error sits, for sorting recoverable errors beside a later stage's: errors carry no
+// location in this program, so the rule that declares the variable, calls the undefined function
+// or first defines the conflicting rule stands in, at the column of the name in the rule's text.
+function ruleEntries(program) {
+  const entries = [];
   for (const mod of orderedModules(program)) {
     for (const rule of mod.rules) {
       for (let r = rule; r !== null && r !== undefined; r = r.else) {
-        const declares = name !== undefined && new RegExp(`\\b(?:some|every)\\b[^;{]*\\b${name}\\b|\\b${name}\\s*:=`).test(r.text ?? '');
-        if (declares) return { order, line: r.line ?? rule.line ?? 0 };
-        order += 1;
+        entries.push({ rule, r, order: entries.length, line: r.line ?? rule.line ?? 0, text: r.text ?? '' });
       }
     }
   }
-  return { order: -1, line: 0 };
+  return entries;
 }
 
-// Prior recoverable errors and `errors` in OPA's location order (module, then line, stable).
+function siteAt(entry, index) {
+  const before = entry.text.slice(0, index);
+  return {
+    order: entry.order,
+    line: entry.line + (before.match(/\n/g)?.length ?? 0),
+    col: index - before.lastIndexOf('\n') - 1,
+  };
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// The `occurrence`-th match of `pattern` in the rules' texts, at the match of `name` within it.
+function findSite(program, pattern, name, occurrence) {
+  let seen = 0;
+  for (const entry of ruleEntries(program)) {
+    for (const match of entry.text.matchAll(new RegExp(pattern, 'gm'))) {
+      if (seen === occurrence) return siteAt(entry, match.index + match[0].lastIndexOf(name));
+      seen += 1;
+    }
+  }
+  return null;
+}
+
+function recoverableSite(program, error, occurrence) {
+  const name = error.message.match(/^(?:declared|assigned) var (\S+) unused$/)?.[1]
+    ?? error.message.match(/^unused argument (\S+?)(?:\.|$)/)?.[1];
+  if (name === undefined) return { order: -1, line: 0, col: 0 };
+  const pattern = `\\b(?:some|every)\\b[^}]*?\\b${escapeRegExp(name)}\\b|\\b${escapeRegExp(name)}\\s*:=`;
+  return findSite(program, pattern, name, occurrence) ?? { order: -1, line: 0, col: 0 };
+}
+
+function errorSite(program, error, occurrence) {
+  if (error.line !== undefined) return { order: error.order ?? Number.MAX_SAFE_INTEGER, line: error.line, col: 0 };
+  const undef = error.message.match(/^undefined function (\S+)$/)?.[1];
+  if (undef !== undefined) {
+    return findSite(program, `\\b${escapeRegExp(undef)}\\s*\\(`, undef, occurrence)
+      ?? { order: Number.MAX_SAFE_INTEGER, line: 0, col: 0 };
+  }
+  const conflict = error.message.match(/^conflicting rules data(?:\.[A-Za-z_$][\w$]*)*\.([A-Za-z_$][\w$]*)(?:\[.*\])? found$/)?.[1];
+  if (conflict !== undefined) {
+    return findSite(program, `^\\s*(?:default\\s+)?${escapeRegExp(conflict)}\\b`, conflict, 0)
+      ?? { order: Number.MAX_SAFE_INTEGER, line: 0, col: 0 };
+  }
+  const unsafe = error.message.match(/^var (\S+) is unsafe$/)?.[1];
+  if (unsafe !== undefined) {
+    return findSite(program, `\\b${escapeRegExp(unsafe)}\\b`, unsafe, occurrence)
+      ?? { order: Number.MAX_SAFE_INTEGER, line: 0, col: 0 };
+  }
+  return { order: Number.MAX_SAFE_INTEGER, line: 0, col: 0 };
+}
+
+// Prior recoverable errors and `errors` in OPA's location order (line, then column, stable).
 function combined(program, prior, errors) {
+  const occurrence = (list, i) => list.slice(0, i).filter((e) => e.code === list[i].code && e.message === list[i].message).length;
   const tagged = [
-    ...prior.map((e, i) => ({ e, ...recoverableSite(program, e), rank: 1, seq: i })),
-    ...errors.map((e, i) => ({ e, order: e.order ?? Number.MAX_SAFE_INTEGER, line: e.line ?? 0, rank: 0, seq: i })),
+    ...prior.map((e, i) => ({ e, ...recoverableSite(program, e, occurrence(prior, i)), rank: 1, seq: i })),
+    ...errors.map((e, i) => ({ e, ...errorSite(program, e, occurrence(errors, i)), rank: 0, seq: i })),
   ];
-  tagged.sort((a, b) => a.line - b.line || a.order - b.order || a.rank - b.rank || a.seq - b.seq);
+  tagged.sort((a, b) => a.line - b.line || a.col - b.col || a.order - b.order || a.rank - b.rank || a.seq - b.seq);
   return tagged.map(({ e }) => ({ code: e.code, message: e.message }));
 }
 
 // Runs the stages after `name` up to safety, as OPA does before recursion. Recoverable errors are
-// collected; an unrecoverable one is thrown with them, preempting recursion.
+// collected; an unrecoverable stage's errors come back as `blocked`, preempting recursion.
 function runBeforeRecursion(program, name, prior) {
   const rest = BEFORE_RECURSION.slice(BEFORE_RECURSION.indexOf(name) + 1);
   for (const stage of rest) {
@@ -117,10 +166,10 @@ function runBeforeRecursion(program, name, prior) {
         }
         continue;
       }
-      throw compileErrors(combined(program, prior, error.errors));
+      return { prior, blocked: error.errors };
     }
   }
-  return prior;
+  return { prior, blocked: null };
 }
 
 // The seed's modules stage stops at the first cycle of fewer than three rule sets, without the
@@ -133,13 +182,28 @@ function runBeforeRecursion(program, name, prior) {
 onStageError((name, error, program) => {
   if (!(error instanceof RegoError)) return false;
   const modulesCycle = name === 'modules' && error.errors.some((e) => e.code === CODES.recursion);
+  // The seed's modules stage also stops at a conflicting rule or an undefined function, checks OPA
+  // runs after rewriting locals: a recoverable unused variable, or a misused local, stands beside
+  // or before that error in location order, and recursion preempts a type error of a later stage.
+  // Running the stages before recursion here finds which of those OPA reports; when none of them
+  // applies, the modules error stands as it did.
+  const modulesType = name === 'modules' && error.errors.every((e) => e.code === CODES.type);
   const recoverableOnly = BEFORE_RECURSION.includes(name)
     && error.errors.every((e) => RECOVERABLE.test(e.message));
-  if (!modulesCycle && !recoverableOnly) return false;
-  const prior = runBeforeRecursion(program, name, recoverableOnly ? [...error.errors] : []);
+  if (!modulesCycle && !recoverableOnly && !modulesType) return false;
+  const { prior, blocked } = runBeforeRecursion(program, name, recoverableOnly ? [...error.errors] : []);
+  if (blocked !== null) {
+    // A misused local, and any error beside a recoverable one, is OPA's report; a lone conflict,
+    // undefined function or unsafe variable leaves the modules error to the reviews after this one,
+    // which refine its list (the type checker's ordering of undefined functions, say).
+    if (!modulesType || prior.length > 0 || blocked.some((e) => e.code === CODES.compile)) {
+      throw compileErrors(combined(program, prior, blocked));
+    }
+    return false;
+  }
   const errors = recursionErrors(program);
   if (errors.length > 0) throw compileErrors(combined(program, prior, errors));
-  if (prior.length > 0) throw compileErrors(combined(program, prior, []));
+  if (prior.length > 0 && !modulesType) throw compileErrors(combined(program, prior, []));
   if (!modulesCycle) return false;
   const rest = [];
   checkCalls(orderedModules(program), program.tree, program.query, rest, 'kinds');

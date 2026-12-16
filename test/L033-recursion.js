@@ -150,3 +150,17 @@ test('an unused declaration stands beside recursion, an unsafe var preempts it',
   assert.equal(errorsOf(['package test\nq(x) := q if { z := [v | v := p] }'])
     .some((e) => e.startsWith('rego_recursion_error')), false);
 });
+
+test('an unused declaration stands beside a conflict or an undefined function, in location order', () => {
+  assert.deepEqual(errorsOf(['package test\nq := 1 if { some y }\nr[x] := 1\nr := 2']), [
+    'rego_compile_error: declared var y unused',
+    'rego_type_error: conflicting rules data.test.r found',
+  ]);
+  assert.deepEqual(errorsOf(['package test\np := g("p")\nr := 1 if { every k, v in data.test { v > 0 } }']), [
+    'rego_type_error: undefined function g',
+    'rego_compile_error: declared var k unused',
+  ]);
+  assert.deepEqual(errorsOf(['package test\np if { x > 1; x := "q" }\np[x] := 2']), [
+    'rego_compile_error: var x referenced above',
+  ]);
+});

@@ -31,4 +31,6 @@ at all; any other modules failure stands.
 
 An unused declared variable is recoverable in OPA, so it stands beside the recursion errors in location
 order; an earlier stage's other errors (an unsafe variable, a conflict, an undefined function) preempt
-recursion, as OPA's stage order has it.
+recursion, as OPA's stage order has it. The seed's modules stage stops at a conflict or an undefined
+function before locals are rewritten, so that refusal is reviewed the same way: a misused local, or an
+unused one beside the conflict or undefined function in location order, is reported instead.
