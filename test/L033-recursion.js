@@ -129,3 +129,24 @@ test('a declared local is named as written, and a locals refusal preempts', () =
     'rego_compile_error: arg x redeclared',
   ]);
 });
+
+test('capture numbering counts hoists and comprehension locals in stage order', () => {
+  assert.deepEqual(errorsOf(['package test\nr if { some x in ["a", "b"] }\np := data.test[concat("", ["p"])]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local4__] refers to data.test.p if __local4__ is "p" (__local4__ is computed by concat))',
+  ]);
+  assert.deepEqual(errorsOf(['package test\nr := [v | v := 1]\np := data.test[concat("", ["p"])]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local1__] refers to data.test.p if __local1__ is "p" (__local1__ is computed by concat))',
+  ]);
+  assert.deepEqual(errorsOf(['package test\nr := lower(upper("p"))\np := data.test[concat("", ["p"])]']), [
+    'rego_recursion_error: rule data.test.p may be recursive: data.test.p -> data.test.p (data.test[__local2__] refers to data.test.p if __local2__ is "p" (__local2__ is computed by concat))',
+  ]);
+});
+
+test('an unused declaration stands beside recursion, an unsafe var preempts it', () => {
+  assert.deepEqual(errorsOf(['package test\np := p if { some y }']), [
+    'rego_recursion_error: rule data.test.p is recursive: data.test.p -> data.test.p',
+    'rego_compile_error: declared var y unused',
+  ]);
+  assert.equal(errorsOf(['package test\nq(x) := q if { z := [v | v := p] }'])
+    .some((e) => e.startsWith('rego_recursion_error')), false);
+});

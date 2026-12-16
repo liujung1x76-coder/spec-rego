@@ -31,6 +31,7 @@ function makeNode(rule, pkgPath, order) {
       ? refPathText([seg.value]).slice(4)
       : `[${termText(seg)}]`)).join('')}`,
     else: null,
+    line: rule.line ?? 0,
     main: true,
     deps: [],
     dynamic: [],
@@ -56,6 +57,7 @@ export function ruleNodes(program) {
       for (let r = rule; r !== null && r !== undefined; r = r.else) {
         const node = makeNode(r === rule ? rule : { ...r, ref: rule.ref, args: rule.args, key: rule.key }, pkgPath, order);
         node.main = r === rule;
+        if (r !== rule) node.line = rule.line ?? node.line;
         order += 1;
         if (parent !== null) parent.else = node;
         parent = node;

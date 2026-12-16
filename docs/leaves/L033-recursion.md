@@ -28,3 +28,7 @@ The seed's modules stage already reports the first cycle of fewer than three rul
 narrowing. A stage-error review stands this stage's full list in place of that one error, so short and
 long cycles are reported the same way, and lets the compile go on when the narrowing leaves no cycle
 at all; any other modules failure stands.
+
+An unused declared variable is recoverable in OPA, so it stands beside the recursion errors in location
+order; an earlier stage's other errors (an unsafe variable, a conflict, an undefined function) preempt
+recursion, as OPA's stage order has it.
